@@ -1,7 +1,10 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <math.h>
 
-void printDeterminant(float *matrix, int dimensions){
+void printDeterminant(const double *matrix, int dimensions){
     for (int i=0; i<dimensions*dimensions; i+=dimensions){
         printf("|");
         for (int j=i; j<dimensions+i; j++) printf(" %5.1f", matrix[j]);
@@ -9,9 +12,9 @@ void printDeterminant(float *matrix, int dimensions){
     }
 }
 
-float *makeSubMatrix(float *matrix, int dimensions, int crossed_column){
+double *makeSubMatrix(const double *matrix, int dimensions, int crossed_column){
     int new_dims = dimensions - 1;
-    float *submatrix = malloc(new_dims * new_dims * sizeof(float));
+    double *submatrix = malloc(new_dims * new_dims * sizeof(double));
     if (submatrix == NULL){
         perror("Memory allocation failed");
         exit(1);
@@ -30,16 +33,16 @@ float *makeSubMatrix(float *matrix, int dimensions, int crossed_column){
     return submatrix;
 } 
 
-float findDeterminant(float *matrix, int dimensions){
+double findDeterminant(const double *matrix, int dimensions){
     if (dimensions == 1){
         return matrix[0];
     }
     else{
-        short sign = 1;
-        float Determinant = 0;
+        int sign = 1;
+        double Determinant = 0;
         
         for (int i=0; i<dimensions; i++){
-            float *submatrix = makeSubMatrix(matrix, dimensions, i);
+            double *submatrix = makeSubMatrix(matrix, dimensions, i);
             
             Determinant += sign * matrix[i] * findDeterminant(submatrix, dimensions - 1);
             sign = -sign;
@@ -50,9 +53,9 @@ float findDeterminant(float *matrix, int dimensions){
     }
 }
 
-float *makeMainThing(float *matrix, int dimensions){
-    float *main_thing = malloc(dimensions * dimensions * sizeof(float));
-    if (main_thing == NULL){
+double *extractCoefficientMatrix(const double *matrix, int dimensions){
+    double *coeffs_matrix = malloc(dimensions * dimensions * sizeof(double));
+    if (coeffs_matrix == NULL){
         perror("Memory allocation failed");
         exit(1);
     }
@@ -60,17 +63,17 @@ float *makeMainThing(float *matrix, int dimensions){
     
     for (int i=0; i<dimensions*dimensions+dimensions; i++){
         if (i % (dimensions+1) != dimensions){
-            main_thing[subindex] = matrix[i];
+            coeffs_matrix[subindex] = matrix[i];
             subindex++;
         }
     }
     
-    return main_thing;
+    return coeffs_matrix;
 }
 
-float *makeNotMainThing(float *matrix, int dimensions){
-    float *not_main_thing = malloc(dimensions*sizeof(float));
-    if (not_main_thing == NULL){
+double *extractConstantsVector(const double *matrix, int dimensions){
+    double *consts_vector = malloc(dimensions*sizeof(double));
+    if (consts_vector == NULL){
         perror("Memory allocation failed");
         exit(1);
     }
@@ -78,117 +81,154 @@ float *makeNotMainThing(float *matrix, int dimensions){
     
     for (int i=0; i<dimensions*dimensions+dimensions; i++){
         if (i % (dimensions+1) == dimensions){
-            not_main_thing[k] = matrix[i];  
+            consts_vector[k] = matrix[i];  
             k++;
         }
     }
 
-    return not_main_thing;
+    return consts_vector;
 }
 
-float findDelta(float *matrix, int dimensions, int column){
-    float *main_thing = makeMainThing(matrix, dimensions);
-    float *not_main_thing = makeNotMainThing(matrix, dimensions);
+double findDelta(const double *matrix, int dimensions, int column){
+    double *coeffs_matrix = extractCoefficientMatrix(matrix, dimensions);
+    double *consts_vector = extractConstantsVector(matrix, dimensions);
     int k = 0;
     
     for (int i=0; i<dimensions*dimensions; i++){
         if (i % dimensions == column){
-            main_thing[i] = not_main_thing[k];
+            coeffs_matrix[i] = consts_vector[k];
             k++;
         }
     }
 
-    printDeterminant(main_thing, dimensions);
-    float delta = findDeterminant(main_thing, dimensions);
+    printDeterminant(coeffs_matrix, dimensions);
+    double delta = findDeterminant(coeffs_matrix, dimensions);
 
-    free(main_thing);
-    free(not_main_thing);
+    free(coeffs_matrix);
+    free(consts_vector);
     return delta;
 }
 
-float *getMatrix(int *dimensions, char path[]){
-    float *matrix = NULL;
+double *getMatrix(int *dimensions, char path[]){
+    double *matrix = NULL;
     FILE *file = fopen(path, "r");
     if (file == NULL){
         perror("Error opening file");
+        fclose(file);
         exit(1);
     }
+
     char buffer[256];
-    short rows = 0;
+    int rows = 0;
 
     while (fgets(buffer, sizeof(buffer), file) != NULL){
-        float values[32];
+        if (strchr(buffer, '\n') == NULL && !feof(file)){
+            fprintf(stderr, "Error: The first line of matrix is too long (>255 chars)\n");
+            fclose(file);
+            exit(1);
+        }
+        double values[32];
         int count = 0;
         char *ptr = buffer;
         char *endptr;
      
-        while (*ptr != '\0' && count < 32){
-            float val = strtof(ptr, &endptr);
-            if (ptr == endptr) break;
+        while (*ptr != '\0'){
+            if (count > 32){
+                fprintf(stderr, "Error: The matrix is too big (>32 numbers)\n");
+                fclose(file);
+                exit(1);
+            }
+            double val = strtod(ptr, &endptr);
+            if (ptr == endptr){
+                while (isspace((unsigned char)*ptr)) ptr++;
+                if (*ptr != '\0'){
+                    fprintf(stderr, "Error: Invalid character '%c' in matrix file\n", *ptr);
+                    fclose(file);
+                    exit(1);
+                }
+                else break;
+            }
             values[count++] = val;
+            // printf("%f,  %d\n",val, count);
             ptr = endptr;
         }
 
         if (count == 0) continue;
 
         if (rows > 0 && count != *dimensions+1){
-            fprintf(stderr, "The system of linear eqations is not a matrix (wrong shape)\n");
-            exit(0);
+            fprintf(stderr, "Error: The system of linear eqations is not a matrix (wrong shape)\n");
+            fclose(file);
+            exit(1);
         }
 
         if (rows == 0){
             *dimensions = count - 1;
             if (*dimensions < 1){
-                fprintf(stderr, "It's not a system of linear equations\n");
-                exit(0);
+                fprintf(stderr, "Error: It's not a system of linear equations\n");
+                fclose(file);
+                exit(1);
             } 
-            matrix = malloc(count*(count-1) * sizeof(float));
+            matrix = malloc(count*(count-1) * sizeof(double));
             if (matrix == NULL){
                 perror("Memory allocation failed");
+                fclose(file);
                 exit(1);
             }
         }
 
-        if (rows >= *dimensions) break;
+        if (rows >= *dimensions){
+            fprintf(stderr, "\nWARNING: The system is overdetermined\n\n");
+            break;
+        }
 
         for(int i=count*rows; i<count + count*rows; i++){
                 matrix[i] = values[i % count];
             }
         rows++;
     }
+
     fclose(file);
+    
     if (matrix == NULL){
         fprintf(stderr, "Error: There is no numbers in the file\n");
-        exit(0);
+        exit(1);
     }
+
     if (rows < *dimensions){
-        fprintf(stderr, "There is not enough equations\n");
-        exit(0);
-    } 
+        fprintf(stderr, "Error: There is not enough equations\n");
+        exit(1);
+    }
+
     return matrix;
 }
 
 int main(int argc, char *argv[]){
+    if (argc > 2){
+        fprintf(stderr, "Error: Too many arguments\n");
+        exit(1);
+    }
     int dimensions;
-    float *matrix = getMatrix(&dimensions, (argc == 1) ? "matrix.txt" : argv[1]); 
+    double *matrix = getMatrix(&dimensions, (argc == 1) ? "matrix.txt" : argv[1]); 
     
-    float *main_thing = makeMainThing(matrix, dimensions);
-    float delta_main = findDeterminant(main_thing, dimensions);
-    if (delta_main*delta_main < 1e-9f){
-        printf("The main determinant equals zero,\nthe system doesn't have a single unique solution.\n");
+    double *coeffs_matrix = extractCoefficientMatrix(matrix, dimensions);
+    double delta_main = findDeterminant(coeffs_matrix, dimensions);
+    if (fabs(delta_main) < 1e-9f){
+        free(matrix);
+        free(coeffs_matrix);
+        printf("The main determinant equals zero,\nthe system doesn't have a single unique solution\n");
         return EXIT_SUCCESS;
     }
     printf("\nDELTA:\n");
-    printDeterminant(main_thing, dimensions);
+    printDeterminant(coeffs_matrix, dimensions);
     printf("DELTA = %f\n", delta_main);
-    free(main_thing);
+    free(coeffs_matrix);
     
-    float *deltas = malloc(dimensions * sizeof(float));
+    double *deltas = malloc(dimensions * sizeof(double));
     if (deltas == NULL) return EXIT_FAILURE;
     
     for (int i=0; i<dimensions; i++){
         printf("\nDELTA_%d:\n", i+1);
-        float delta_sub = findDelta(matrix, dimensions, i);
+        double delta_sub = findDelta(matrix, dimensions, i);
         deltas[i] = delta_sub;
         printf("DELTA_%d = %f\n", i+1, delta_sub);
     }
@@ -197,7 +237,6 @@ int main(int argc, char *argv[]){
     for (int i=0; i<dimensions; i++){
         printf("x_%d = %f\n", i+1, deltas[i]/delta_main);
     }
-    if (argc > 2) fprintf(stderr, "WARNING: too many arguments\n");
     free(deltas);
     free(matrix);
 }
